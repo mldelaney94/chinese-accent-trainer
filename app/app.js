@@ -1,5 +1,7 @@
-// Triptych player with character/word highlighting synced to audio, paragraph practice
-// with live and time-warped pitch-contour overlay.
+// Triptych player with character/word highlighting synced to audio, and a paragraph
+// practice panel: record a take, then play it, the reference, or both together.
+
+import { ensureMic, startTake, leadingSilence, playUrl, later, stopTakes, floatingPanel } from './practice.js';
 
 const $ = (s) => document.querySelector(s);
 const audio = $('#audio');
@@ -12,14 +14,13 @@ const state = {
   wordOf: [],           // char index -> word {s,e}
   activeIdx: -1,
   selectedPara: -1,
-  loopRange: null,      // [t0, t1]
-  refContour: null,     // {times, semitones}
-  liveST: [],           // live semitone samples [{t, st}]
-  liveF0: [],
+  loopRange: null,      // [t0, t1] of the selected paragraph
+  stopAt: null,         // pause here (set by ▶ reference); ignored while looping
   recorder: null,
-  recChunks: [],
   myAudioUrl: null,
-  compare: null,
+  recRange: null,       // [start, t1] of the reference the last take was recorded against
+  along: false,         // last take was recorded while the reference played
+  myOnset: 0,           // seconds of leading silence in the last take
 };
 
 // ---------- segment list ----------
@@ -62,8 +63,6 @@ async function openSegment(guid) {
   audio.src = `/api/segments/${guid}/audio`;
   audio.playbackRate = parseFloat($('#rate').value);
   selectPara(-1);
-  state.compare = null;
-  drawContour();
 }
 
 function renderHeader() {
@@ -104,7 +103,7 @@ function renderRows() {
       el.className = 'ch' + (c.start == null ? ' inert' : '');
       el.textContent = c.ch;
       el.dataset.i = c.i;
-      if (c.start != null) el.onclick = (e) => { e.stopPropagation(); seek(c.start); };
+      if (c.start != null) el.onclick = (e) => { e.stopPropagation(); seekInPara(c); };
       zh.appendChild(el);
       state.charEls[c.i] = el;
 
@@ -115,7 +114,11 @@ function renderRows() {
       const w = state.wordOf[c.i];
       if (w && c.i === w.e - 1) ps.classList.add('sp');
       ps.dataset.i = c.i;
-      if (c.start != null) ps.onclick = (e) => { e.stopPropagation(); seek(c.start); };
+      if (c.start != null) ps.onclick = (e) => { e.stopPropagation(); seekInPara(c); };
+      if (c.py) {
+        ps.ondblclick = (e) => { e.stopPropagation(); editPinyin(c, ps); };
+        markEdited(c, ps);
+      }
       py.appendChild(ps);
       state.pyEls[c.i] = ps;
     }
@@ -131,10 +134,86 @@ function renderRows() {
   }
 }
 
+// ---------- pinyin hand edits ----------
+// Double-click a syllable. Type it with marks (cháng) or tone numbers (chang2, lv4 → lǜ);
+// Enter saves, Esc cancels, an empty value reverts to pypinyin's reading.
+const MARKS = { a: 'āáǎà', e: 'ēéěè', i: 'īíǐì', o: 'ōóǒò', u: 'ūúǔù', ü: 'ǖǘǚǜ' };
+function numberedToMarked(s) {
+  s = s.trim().toLowerCase().replace(/u:|v/g, 'ü');
+  const m = s.match(/^([a-zü]+)([0-5])$/);
+  if (!m) return s;
+  const [, base, tone] = m;
+  if (tone === '0' || tone === '5') return base;
+  // standard placement: a or e if present, o in "ou", otherwise the last vowel
+  let k = base.search(/[ae]/);
+  if (k < 0) k = base.indexOf('ou');
+  if (k < 0) for (let j = base.length - 1; j >= 0; j--) if (MARKS[base[j]]) { k = j; break; }
+  if (k < 0) return base;
+  return base.slice(0, k) + MARKS[base[k]][+tone - 1] + base.slice(k + 1);
+}
+
+function markEdited(c, ps) {
+  const edited = c.py_auto != null && c.py !== c.py_auto;
+  ps.classList.toggle('edited', edited);
+  ps.title = edited ? `edited · pypinyin said ${c.py_auto} · double-click to change` : 'double-click to correct';
+}
+
+function editPinyin(c, ps) {
+  if ($('#triptych').classList.contains('hide-py')) return;
+  audio.pause();
+  const input = document.createElement('input');
+  input.className = 'py-edit';
+  input.value = c.py;
+  input.size = Math.max(4, c.py.length + 1);
+  ps.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    input.replaceWith(ps);
+    if (!save) return;
+    const val = numberedToMarked(input.value);
+    if (val === c.py) return;
+    const r = await fetch(`/api/segments/${state.seg.guid}/chars/${c.i}/pinyin`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ py: val || null }),
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      ps.classList.add('rejected');
+      ps.title = `rejected: ${err.detail || r.status}`;
+      setTimeout(() => { ps.classList.remove('rejected'); markEdited(c, ps); }, 2500);
+      return;
+    }
+    const merged = await r.json();
+    c.py = merged.py;
+    c.py_auto = merged.py_auto;
+    ps.textContent = c.py;
+    markEdited(c, ps);
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  };
+  input.onclick = (e) => e.stopPropagation();
+  input.onblur = () => finish(false);
+}
+
 // ---------- playback + highlighting ----------
 function seek(t) {
+  state.stopAt = null;  // a manual seek is ordinary playback, not a paragraph-only play
   audio.currentTime = t;
   if (audio.paused) audio.play();
+}
+
+// clicking a character both seeks to it and selects its paragraph for loop/practice
+function seekInPara(c) {
+  if (state.selectedPara !== c.p) selectPara(c.p);
+  seek(c.start);
 }
 
 function paraRange(p) {
@@ -143,28 +222,23 @@ function paraRange(p) {
   return [cs[0].start, cs[cs.length - 1].end];
 }
 
-async function selectPara(p) {
+function selectPara(p) {
   document.querySelectorAll('.row').forEach((r) => r.classList.toggle('selected', +r.dataset.p === p));
   state.selectedPara = p;
   state.loopRange = p >= 0 ? paraRange(p) : null;
+  state.stopAt = null;
   const label = $('#selected-para');
   const rec = $('#btn-record'), ref = $('#btn-play-ref');
   if (!state.loopRange) {
     label.textContent = 'no paragraph selected';
     rec.disabled = ref.disabled = true;
     $('#practice-status').textContent = 'select a paragraph to practise';
-    state.refContour = null;
-    drawContour();
     return;
   }
   const [t0, t1] = state.loopRange;
   label.textContent = `¶${p + 1}  ${fmt(t0)} – ${fmt(t1)}`;
   rec.disabled = ref.disabled = false;
-  $('#practice-status').textContent = 'reference loaded · press record, speak the paragraph, press stop';
-  state.compare = null;
-  state.liveST = [];
-  state.refContour = await (await fetch(`/api/segments/${state.seg.guid}/pitch?t0=${t0}&t1=${t1}`)).json();
-  drawContour();
+  $('#practice-status').textContent = 'press record, speak the paragraph, press stop';
 }
 
 function findActive(t) {
@@ -197,16 +271,35 @@ function setActive(i) {
   const el = state.charEls[i];
   if (el) {
     const r = el.getBoundingClientRect();
-    if (r.top < 120 || r.bottom > window.innerHeight - 220) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const p = $('#practice').getBoundingClientRect();
+    const behindPanel = r.right > p.left && r.left < p.right && r.bottom > p.top && r.top < p.bottom;
+    if (r.top < 120 || r.bottom > window.innerHeight - 40 || behindPanel) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 }
 
+// What happens when the playhead reaches the end of the selected paragraph, in one place:
+// loop back if "loop paragraph" is on, otherwise stop if a paragraph-only play (▶ reference)
+// asked for it. Driven from both rAF and `timeupdate`, because rAF is throttled or suspended
+// when the window is occluded or the tab is not frontmost, and the loop must survive that.
+function enforceRange() {
+  if (!state.seg || audio.paused) return;
+  const t = audio.currentTime;
+  const recording = state.recorder?.state === 'recording';
+  if (state.loopRange && $('#loop').checked && !recording && t >= state.loopRange[1]) {
+    audio.currentTime = state.loopRange[0];
+    return;
+  }
+  if (state.stopAt != null && t >= state.stopAt) {
+    audio.pause();
+    state.stopAt = null;
+  }
+}
+audio.addEventListener('timeupdate', enforceRange);
+
 function tick() {
   if (state.seg) {
+    enforceRange();
     const t = audio.currentTime;
-    if (state.loopRange && $('#loop').checked && !audio.paused && t >= state.loopRange[1]) {
-      audio.currentTime = state.loopRange[0];
-    }
     setActive(findActive(t));
     $('#time').textContent = `${fmt(t)} / ${fmt(audio.duration || 0)}`;
     $('#btn-play').textContent = audio.paused ? '▶' : '❚❚';
@@ -223,28 +316,11 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'ArrowLeft') audio.currentTime = Math.max(0, audio.currentTime - 3);
   if (e.code === 'ArrowRight') audio.currentTime += 3;
   if (e.code === 'KeyR' && !$('#btn-record').disabled) $('#btn-record').click();
+  if (e.code === 'KeyP') $('#hide-py').click();
+  if (e.code === 'Escape') stopAll();
 });
 
-// ---------- practice: record + live pitch ----------
-let ac = null, worklet = null, micStream = null;
-
-async function ensureMic() {
-  if (micStream) return;
-  micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  ac = new AudioContext();
-  await ac.audioWorklet.addModule('pitch-worklet.js');
-  const src = ac.createMediaStreamSource(micStream);
-  worklet = new AudioWorkletNode(ac, 'pitch-processor');
-  src.connect(worklet);
-  worklet.port.onmessage = (e) => {
-    if (!state.recorder || state.recorder.state !== 'recording') return;
-    const { t, f0 } = e.data;
-    if (!state.recT0) state.recT0 = t;
-    state.liveF0.push({ t: t - state.recT0, f0 });
-    drawContour();
-  };
-}
-
+// ---------- practice: record, then listen ----------
 $('#btn-record').onclick = async () => {
   const btn = $('#btn-record');
   if (state.recorder && state.recorder.state === 'recording') {
@@ -252,124 +328,69 @@ $('#btn-record').onclick = async () => {
     return;
   }
   await ensureMic();
-  if (ac.state === 'suspended') await ac.resume();
-  state.recChunks = [];
-  state.liveF0 = [];
-  state.recT0 = 0;
-  state.compare = null;
-  const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus'
-             : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
-  state.recorder = new MediaRecorder(micStream, mime ? { mimeType: mime } : undefined);
-  state.recorder.ondataavailable = (e) => e.data.size && state.recChunks.push(e.data);
-  state.recorder.onstop = onRecorded;
-  state.recorder.start(100);
+  // "along": start the reference from the highlighted character (or the paragraph start if
+  // the playhead is outside it) and record over it
+  const [t0, t1] = state.loopRange;
+  let start = t0;
+  state.along = $('#play-along').checked;
+  if (state.along) {
+    const t = audio.currentTime;
+    start = t >= t0 && t < t1 - 0.5 ? t : t0;
+    playReference(start);
+  }
+  state.recRange = [start, t1];
+  state.recorder = startTake(onRecorded);
   btn.textContent = '■ stop';
   btn.classList.add('recording');
-  $('#practice-status').textContent = 'recording…';
-  $('#practice-score').textContent = '';
+  $('#practice-status').textContent = state.along ? `recording along from ${fmt(start)}…` : 'recording…';
 };
 
-async function onRecorded() {
+async function onRecorded(blob) {
   const btn = $('#btn-record');
   btn.textContent = '● record';
   btn.classList.remove('recording');
-  const blob = new Blob(state.recChunks, { type: state.recorder.mimeType });
+  if (state.along) audio.pause();
   if (state.myAudioUrl) URL.revokeObjectURL(state.myAudioUrl);
   state.myAudioUrl = URL.createObjectURL(blob);
+  state.myOnset = state.along ? 0 : await leadingSilence(blob);
   $('#btn-play-mine').disabled = false;
-  $('#practice-status').textContent = 'aligning your contour to the reference…';
-  const [t0, t1] = state.loopRange;
-  const fd = new FormData();
-  fd.append('audio', blob, 'rec.webm');
-  fd.append('t0', t0); fd.append('t1', t1); fd.append('para', state.selectedPara);
-  const r = await fetch(`/api/segments/${state.seg.guid}/compare`, { method: 'POST', body: fd });
-  if (!r.ok) { $('#practice-status').textContent = 'comparison failed: ' + r.status; return; }
-  state.compare = await r.json();
-  const d = state.compare.mean_abs_semitone_diff;
-  $('#practice-status').textContent = `done · your median ${state.compare.usr.median_hz} Hz vs reference ${state.compare.ref.median_hz} Hz`;
-  $('#practice-score').textContent = d == null ? '' : `mean |Δ| ${d.toFixed(2)} st`;
-  drawContour();
+  $('#btn-play-both').disabled = false;
+  const [s] = state.recRange;
+  $('#practice-status').textContent = `take saved from ${fmt(s)} · ▶ mine, ▶ reference, or ▶ both`;
 }
 
-$('#btn-play-ref').onclick = () => {
+// Everything that can make sound, so "stop all" can silence it: the main <audio>, any
+// Audio() playing my take, and timers that are about to start one of them.
+function playMine({ onEnded } = {}) {
+  if (state.myAudioUrl) playUrl(state.myAudioUrl, { onEnded });
+}
+function stopAll() {
+  audio.pause();
+  state.stopAt = null;
+  stopTakes();
+}
+
+function playReference(from) {
   const [t0, t1] = state.loopRange;
-  audio.currentTime = t0;
+  state.stopAt = t1;  // enforceRange() pauses here unless loop is on
+  audio.currentTime = typeof from === 'number' ? from : t0;
   audio.play();
-  const stop = () => { if (audio.currentTime >= t1) { audio.pause(); audio.removeEventListener('timeupdate', stop); } };
-  audio.addEventListener('timeupdate', stop);
-};
-$('#btn-play-mine').onclick = () => { if (state.myAudioUrl) new Audio(state.myAudioUrl).play(); };
-
-// ---------- contour drawing ----------
-function drawContour() {
-  const cv = $('#contour');
-  const ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#111317'; ctx.fillRect(0, 0, W, H);
-
-  const ref = state.refContour;
-  const ST_MIN = -12, ST_MAX = 12;
-  const y = (st) => H - ((Math.max(ST_MIN, Math.min(ST_MAX, st)) - ST_MIN) / (ST_MAX - ST_MIN)) * (H - 20) - 10;
-
-  // grid: one line per 2 semitones, zero emphasised
-  for (let st = ST_MIN; st <= ST_MAX; st += 2) {
-    ctx.strokeStyle = st === 0 ? '#3a4150' : '#1f242c';
-    ctx.lineWidth = st === 0 ? 2 : 1;
-    ctx.beginPath(); ctx.moveTo(0, y(st)); ctx.lineTo(W, y(st)); ctx.stroke();
-  }
-  if (!ref) return;
-
-  const T0 = ref.times[0], T1 = ref.times[ref.times.length - 1];
-  const x = (t) => ((t - T0) / Math.max(1e-6, T1 - T0)) * W;
-
-  // character boundaries for the selected paragraph
-  ctx.strokeStyle = '#2a3140'; ctx.lineWidth = 1;
-  for (const c of state.aligned) if (c.p === state.selectedPara) {
-    ctx.beginPath(); ctx.moveTo(x(c.start), 0); ctx.lineTo(x(c.start), H); ctx.stroke();
-  }
-  ctx.fillStyle = '#6b7280'; ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
-  for (const c of state.aligned) if (c.p === state.selectedPara) ctx.fillText(c.ch, x((c.start + c.end) / 2), 22);
-
-  const plot = (times, st, color, width) => {
-    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round';
-    let pen = false;
-    ctx.beginPath();
-    for (let i = 0; i < times.length; i++) {
-      const v = st[i];
-      if (v == null || Number.isNaN(v)) { pen = false; continue; }
-      const px = x(times[i]), py = y(v);
-      if (!pen) { ctx.moveTo(px, py); pen = true; } else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
-  };
-
-  plot(ref.times, ref.semitones, '#6fb6ff', 4);
-
-  // live: own time axis stretched over the panel, semitones relative to running median
-  if (state.liveF0.length && !state.compare) {
-    const voiced = state.liveF0.filter((p) => p.f0 > 0).map((p) => p.f0);
-    if (voiced.length > 5) {
-      const med = voiced.slice().sort((a, b) => a - b)[voiced.length >> 1];
-      const dur = Math.max(T1 - T0, state.liveF0[state.liveF0.length - 1].t);
-      const times = state.liveF0.map((p) => T0 + p.t * ((T1 - T0) / dur));
-      const st = state.liveF0.map((p) => (p.f0 > 0 ? 12 * Math.log2(p.f0 / med) : null));
-      plot(times, st, '#9aa0a6', 2.5);
-    }
-  }
-
-  if (state.compare) plot(ref.times, state.compare.usr_on_ref, '#ff6b57', 3.5);
-
-  // playhead
-  if (!audio.paused || audio.currentTime > 0) {
-    const t = audio.currentTime;
-    if (t >= T0 && t <= T1) {
-      ctx.strokeStyle = '#e8b84a'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x(t), 0); ctx.lineTo(x(t), H); ctx.stroke();
-    }
-  }
 }
-audio.addEventListener('timeupdate', drawContour);
+$('#btn-play-ref').onclick = () => playReference();
+$('#btn-play-mine').onclick = () => playMine();
+$('#btn-stop-all').onclick = stopAll;
+
+// Both at once. An "along" take was recorded in sync with the reference from recRange[0], so
+// they simply start together. A solo take has my hesitation before the first syllable as
+// leading silence; the reference is delayed by that much so the onsets coincide. My take sets
+// the duration: when it ends, everything stops.
+$('#btn-play-both').onclick = () => {
+  if (!state.myAudioUrl) return;
+  const from = state.recRange ? state.recRange[0] : undefined;
+  playMine({ onEnded: stopAll });
+  if (state.myOnset > 0.05) later(() => playReference(from), state.myOnset * 1000);
+  else playReference(from);
+};
 
 // ---------- utils ----------
 function fmt(s) {
@@ -378,5 +399,17 @@ function fmt(s) {
   return `${m}:${r.toString().padStart(2, '0')}`;
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+floatingPanel();
+
+// ---------- hide pinyin ----------
+const hidePy = $('#hide-py');
+function applyHidePy() {
+  $('#triptych').classList.toggle('hide-py', hidePy.checked);
+  localStorage.setItem('hidePy', hidePy.checked ? '1' : '0');
+}
+hidePy.checked = localStorage.getItem('hidePy') === '1';
+hidePy.addEventListener('change', applyHidePy);
+applyHidePy();
 
 loadList();

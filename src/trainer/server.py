@@ -1,21 +1,18 @@
-"""Local web app: FastAPI serving the segment API, audio, pitch endpoints, and the static UI."""
+"""Local web app: FastAPI serving the segment API, audio, and the static UI."""
 
 from __future__ import annotations
 
 import json
-import subprocess
-import tempfile
+import re
 from datetime import date
 from pathlib import Path
 from typing import Optional
 
-import numpy as np
-import soundfile as sf
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Body, FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, pipeline, pitch
+from . import config, db, examples, pipeline, tts
 
 APP_DIR = Path(__file__).resolve().parent.parent.parent / "app"
 
@@ -58,57 +55,45 @@ def api_segment(guid: str):
     return doc
 
 
+@app.put("/api/segments/{guid}/chars/{i}/pinyin")
+def api_set_pinyin(guid: str, i: int, py: Optional[str] = Body(None, embed=True)):
+    """Hand-correct one character's pinyin. py=null reverts to the automatic reading."""
+    try:
+        return pipeline.set_pinyin(guid, i, py)
+    except FileNotFoundError:
+        raise HTTPException(404, "segment not processed")
+    except IndexError:
+        raise HTTPException(404, "no such character")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/examples")
+def api_examples(q: str, limit: int = 12):
+    """Corpus words with a syllable whose toneless pinyin (ü spelled ü) matches regex q."""
+    if len(q) > 80:
+        raise HTTPException(422, "pattern too long")
+    try:
+        return examples.find(q, max(1, min(limit, 50)))
+    except re.error as e:
+        raise HTTPException(422, f"bad pattern: {e}")
+
+
+@app.get("/api/tts")
+def api_tts(text: str):
+    """The example word spoken by the macOS voice (cached WAV)."""
+    try:
+        return FileResponse(tts.render(text), media_type="audio/wav")
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
 @app.get("/api/segments/{guid}/audio")
 def api_audio(guid: str):
     wav = config.AUDIO_DIR / f"{guid}.wav"
     if not wav.exists():
         raise HTTPException(404, "no audio")
     return FileResponse(wav, media_type="audio/wav")
-
-
-def _load_ref(guid: str) -> tuple[np.ndarray, int]:
-    wav = config.AUDIO_DIR / f"{guid}.wav"
-    if not wav.exists():
-        raise HTTPException(404, "no audio")
-    a, sr = sf.read(wav, dtype="float32")
-    return a, sr
-
-
-@app.get("/api/segments/{guid}/pitch")
-def api_pitch(guid: str, t0: float = 0.0, t1: Optional[float] = None):
-    a, sr = _load_ref(guid)
-    return pitch.extract_f0(a, sr, t0, t1).to_json()
-
-
-@app.post("/api/segments/{guid}/compare")
-async def api_compare(
-    guid: str,
-    audio: UploadFile = File(...),
-    t0: float = Form(...),
-    t1: float = Form(...),
-    para: int = Form(0),
-):
-    """Learner recording (any browser container) vs. reference window [t0, t1]."""
-    ref_a, sr = _load_ref(guid)
-    raw = await audio.read()
-    with tempfile.TemporaryDirectory() as td:
-        src = Path(td) / "in.bin"
-        src.write_bytes(raw)
-        rec_id = db.add_recording(guid, para, "")
-        out = config.RECORDING_DIR / f"{rec_id}.wav"
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-ac", "1", "-ar", str(sr),
-             "-c:a", "pcm_s16le", str(out)],
-            check=True,
-        )
-        with db.connect() as con:
-            con.execute("UPDATE recording SET path = ? WHERE id = ?", (str(out), rec_id))
-    usr_a, _ = sf.read(out, dtype="float32")
-    ref = pitch.extract_f0(ref_a, sr, t0, t1)
-    usr = pitch.extract_f0(usr_a, sr)
-    result = pitch.compare(ref, usr)
-    result["recording_id"] = rec_id
-    return JSONResponse(result)
 
 
 app.mount("/", StaticFiles(directory=APP_DIR, html=True), name="app")

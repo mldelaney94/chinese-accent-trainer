@@ -11,6 +11,7 @@
   <header>
     <h1>新闻联播</h1>
     <div class="sub">accent trainer</div>
+    <nav class="pages"><a href="/" class="current">新闻联播</a><a href="phonemes.html">发音</a></nav>
   </header>
   <ul id="segment-list"></ul>
 </aside>
@@ -37,6 +38,10 @@
           <option value="0.7">0.7×</option>
           <option value="0.85">0.85×</option>
           <option value="1" selected>1×</option>
+          <option value="1.1">1.1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
         </select>
       </label>
       <label><input type="checkbox" id="loop"> loop paragraph</label>
@@ -48,26 +53,28 @@
 
     <div id="triptych">
       <div class="col-head">汉字</div>
-      <div class="col-head">拼音</div>
+      <div class="col-head">拼音
+        <label class="switch" title="blur pinyin and stop its highlight (p)">
+          <input type="checkbox" id="hide-py"><span class="track"></span><span class="switch-label">hide</span>
+        </label>
+      </div>
       <div class="col-head">English</div>
       <div id="rows"></div>
     </div>
 
     <div id="practice">
-      <div class="practice-bar">
+      <div class="practice-bar" id="practice-handle" title="drag to move">
+        <span class="grip" aria-hidden="true">⠿</span>
         <button id="btn-record" disabled>● record</button>
         <button id="btn-play-ref" disabled>▶ reference</button>
         <button id="btn-play-mine" disabled>▶ mine</button>
-        <span id="practice-status" class="muted">select a paragraph to practise</span>
+        <button id="btn-play-both" disabled title="reference and your take together, voice onsets aligned">▶ both</button>
+        <button id="btn-stop-all" title="stop all audio (esc)">■ stop</button>
+        <label class="along" title="record starts the reference from the highlighted character so you speak with her"><input type="checkbox" id="play-along"> along</label>
         <span class="spacer"></span>
-        <span id="practice-score"></span>
+        <button id="btn-collapse" class="icon" title="collapse to buttons only">▾</button>
       </div>
-      <canvas id="contour" width="1600" height="360"></canvas>
-      <div class="legend">
-        <span><i class="sw ref"></i> reference (semitones vs. her median)</span>
-        <span><i class="sw live"></i> you, live</span>
-        <span><i class="sw usr"></i> you, time-warped onto reference</span>
-      </div>
+      <div id="practice-status" class="muted">select a paragraph to practise</div>
     </div>
   </section>
 </main>

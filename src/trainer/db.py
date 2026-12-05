@@ -30,14 +30,6 @@ CREATE TABLE IF NOT EXISTS segment (
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_segment_date ON segment(broadcast_date);
-
-CREATE TABLE IF NOT EXISTS recording (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    guid            TEXT NOT NULL REFERENCES segment(guid),
-    para_idx        INTEGER NOT NULL,
-    path            TEXT NOT NULL,
-    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
-);
 """
 
 
@@ -140,11 +132,3 @@ def list_segments(
             f"SELECT * FROM segment {where} ORDER BY broadcast_date DESC, created_at ASC", params
         ).fetchall()
         return [Segment.from_row(r) for r in rows]
-
-
-def add_recording(guid: str, para_idx: int, path: str) -> int:
-    with connect() as con:
-        cur = con.execute(
-            "INSERT INTO recording (guid, para_idx, path) VALUES (?, ?, ?)", (guid, para_idx, path)
-        )
-        return int(cur.lastrowid)

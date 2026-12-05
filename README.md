@@ -1,7 +1,7 @@
 # chinese-accent-trainer
 
 Shadowing trainer on CCTV 新闻联播. No ASR anywhere: the 文稿 supplies the text, forced
-alignment supplies the timing, Praat + DTW supply the comparison. Everything local, MLX.
+alignment supplies the timing, your ears supply the comparison. Everything local, MLX.
 
 ```sh
 uv run trainer ingest 2026-10-31      # or a single VIDE… URL; --no-translate to skip the LLM
@@ -11,7 +11,8 @@ uv run trainer serve                  # http://127.0.0.1:8765
 ```
 
 Data under `data/` (`TRAINER_DATA` relocates it): `trainer.sqlite`, `audio/{guid}.wav`,
-`segments/{guid}.json`, `recordings/{id}.wav`. Key everywhere is CCTV's 32-hex content GUID.
+`segments/{guid}.json`. Key everywhere is CCTV's 32-hex content GUID. Your recordings stay in
+the browser (blob URLs) and are gone on reload — by design, a take is for immediate listening.
 
 ## 1. Forced alignment — `src/trainer/align.py`
 
@@ -67,42 +68,63 @@ Translation (`translate.py`) is the only LLM: `mlx-community/Qwen3-8B-4bit` via 
 prompt (十五五 was hallucinated as "14th Five-Year Plan" without it). Extend the glossary
 as you read.
 
-## 3. Comparing my speech to the anchor's — `src/trainer/pitch.py`, `server.py`, `app/`
+## 3. Comparing my speech to the anchor's — `app/app.js`
 
-**Library:** Praat via `praat-parselmouth`. DTW is hand-written (`dtw()`), no library.
+No library, no model, no metric: you listen. The earlier Praat-F0 + DTW overlay was removed —
+a time-warped contour told me less than hearing the two voices together.
 
-Preprocessing, identical on both sides so tracker behaviour cancels out:
+- **Select a paragraph** (click any character). The practice panel is a floating, draggable
+  box (`⠿` to drag, `▾` to collapse to buttons).
+- **record** → `MediaRecorder` on the raw mic (`echoCancellation/noiseSuppression/autoGainControl`
+  all off), webm/opus or mp4, kept as a blob URL in the page. Nothing is uploaded.
+- **along** (checkbox) → record starts the reference from the highlighted character (or the
+  paragraph start if the playhead is outside it) so you speak with her. Loop is suppressed
+  while recording. Wear headphones or the mic records her too.
+- **▶ reference / ▶ mine** → each alone. **▶ both** → together. For an along-take they start
+  in sync from where you began. For a solo take, the leading silence before your first
+  syllable (first 10 ms frame above −35 dBFS, via `decodeAudioData`) delays the reference so
+  the two onsets coincide. Your take sets the duration: when it ends, everything stops.
+- **■ stop** / `Esc` → silence the main `<audio>`, any playing take, and any pending start timer.
 
-1. **Audio in.** Reference = `audio/{guid}.wav[t0:t1]` for the selected paragraph (character
-   timings from alignment give `t0,t1`). Mine = browser `MediaRecorder` (webm/opus or mp4)
-   POSTed to `/api/segments/{guid}/compare`, ffmpeg'd to 16 kHz mono PCM into
-   `data/recordings/`.
-2. **F0 track.** `parselmouth.Sound(...).to_pitch_ac(time_step=0.01, pitch_floor=60, pitch_ceiling=500)`
-   — Praat autocorrelation, 10 ms hop. Unvoiced frames → NaN.
-3. **Octave-error cleanup** (`_clean_octave_errors`): drop frames >12 st from the utterance
-   median or >6 st from the previous voiced frame. Those are tracker halving/doubling, not
-   pitch; without this the contour showed −25 st plunges.
-4. **Semitones re. own median:** `12·log2(f0 / median_f0_of_speaker)`. Discards register (her
-   ~200 Hz vs my ~110 Hz), keeps shape, which is what tone is. Verified: anchor shifted
-   −8.5 st compares at 0.45 st mean |Δ|; identity at 0.0.
-5. **Fill unvoiced** by linear interpolation (`_fill_unvoiced`) so DTW has a value at every
-   frame; the voicing mask is kept separately for display.
-6. **DTW** on the two semitone sequences, absolute-difference cost, Sakoe-Chiba band
-   `max(n,m)//4 + 1`, path normalised by its length. Returns the path, my contour resampled
-   onto the reference's frames (`usr_on_ref`, mean where several frames map to one), the
-   normalised `dtw_cost`, and `mean_abs_semitone_diff` over frames voiced in both.
+Keys: `space` play/pause · `←`/`→` ±3 s · `r` record · `p` hide pinyin · `Esc` stop all.
 
-The UI (`app/app.js`) draws reference (blue), my warped contour (red), and the live
-unprocessed contour from `pitch-worklet.js` (grey; 40 ms window / 10 ms hop normalised
-autocorrelation in an AudioWorklet, 60–500 Hz lags) on a ±12 st grid with character
-boundaries from the alignment. The numbers are distances, not grades: DTW will warp anything
-onto anything. Read the overlay.
+The record/onset/stop-all plumbing and the floating panel live in `app/practice.js`, shared
+with the phoneme page.
+
+## 4. Articulation page — `app/phonemes.html`
+
+`/phonemes.html` (发音 tab). One entry per trouble spot for English speakers: retroflex
+zh ch sh r, dental z c s, alveolo-palatal j q x, the aspiration pairs b/p d/t g/k, ü, e [ɤ],
+h [x], and -n / -ng.
+
+- **Diagram** (`vocal-tract.js`): midsagittal SVG, face left. A pose is 9 tongue-surface
+  points + lip rounding/closure + jaw + velum; frames interpolate pointwise (smoothstep), so
+  every entry in `SHAPES` must keep the same point count. Air particles run along a centreline
+  hugging the palate (the tongue is drawn over them, so contact hides them); `hold` queues them
+  behind the seal, `fric` adds turbulence and hiss marks, `asp` a puff at the lips, `nasal`
+  reroutes through the nose. Vibrating folds + "∿ voice" when voiced.
+- **Steps** (`phoneme-data.js`): rest → closure → release → vowel for affricates and stops,
+  rest → hiss → vowel for fricatives. Step with `←`/`→` or click a step; `space` pauses.
+- **Compare**: dashed overlay of another phoneme's key pose or an English approximation
+  (sh, ch/j, r, h) — these English shapes are illustrative, not measured.
+- **Hear it**: example words from `GET /api/tts?text=` (`tts.py`): macOS `say -v Tingting`
+  (`TRAINER_TTS_VOICE`) → ffmpeg → `data/tts/{sha1}.wav`, cached. Not the browser's
+  `speechSynthesis`, which in Chromium on macOS truncates zh-CN voices to a ~150 ms pop. Plus
+  anchor clips from the corpus: `GET /api/examples?q=<regex>` (`examples.py`) matches the
+  regex against toneless pinyin (ü spelled out, also in ju/qu/xu/yu) and returns distinct
+  words, most frequent first, with the word's span in the segment WAV. Words with any syllable
+  outside the `SYLLABLE_MIN_S…MAX_S` band are skipped as badly aligned.
+- **Practice**: same record / ▶ reference / ▶ mine / ▶ both (onset-aligned) as the broadcast
+  page; the reference is whichever example chip is selected. `slow` slows the reference.
 
 ## Things that will bite
 
 - A segment's 文稿 can be a summary (interview pieces) — check `qc_flags` and `status` before
   trusting the highlighting.
-- 多音字 are resolved by phrase context, not always correctly. Check pinyin by ear.
+- 多音字 are resolved by phrase context, not always correctly (各展所长 came out *suǒ zhǎng*).
+  Double-click a syllable to correct it: marks or tone numbers (`chang2`), Enter saves, empty
+  reverts. Edits go straight into `segments/{guid}.json` (pypinyin's reading kept as `py_auto`)
+  and are lost if you re-run `ingest --force` on that segment.
 - Highlighting polls `audio.currentTime` via rAF with binary search over `chars`, not
   `timeupdate` (which fires ~4 Hz).
 - Models (~1.4 GB aligner, ~4.6 GB translator) download from Hugging Face on first use.

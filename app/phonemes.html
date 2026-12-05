@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>发音 · accent trainer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside id="sidebar">
+  <header>
+    <h1>发音</h1>
+    <div class="sub">accent trainer</div>
+    <nav class="pages"><a href="/">新闻联播</a><a href="phonemes.html" class="current">发音</a></nav>
+  </header>
+  <ul id="phoneme-list"></ul>
+</aside>
+
+<main id="main">
+  <section class="pane" id="ph-pane">
+    <header id="ph-header">
+      <div id="ph-group" class="muted"></div>
+      <h2><span id="ph-letter"></span> <span id="ph-ipa"></span></h2>
+      <div id="ph-desc" class="muted"></div>
+    </header>
+
+    <div id="ph-body">
+      <figure id="tract-fig">
+        <svg id="tract" role="img" aria-label="side view of the mouth and throat"></svg>
+        <div id="tract-controls">
+          <button id="anim-prev" title="previous step (←)">◀</button>
+          <button id="anim-play" title="play / pause (space)">❚❚</button>
+          <button id="anim-next" title="next step (→)">▶</button>
+          <label>speed
+            <select id="anim-speed">
+              <option value="0.25">0.25×</option>
+              <option value="0.5" selected>0.5×</option>
+              <option value="1">1×</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="anim-loop" checked> loop</label>
+          <label><input type="checkbox" id="anim-labels" checked> labels</label>
+        </div>
+        <ol id="frames"></ol>
+        <div id="frame-note"></div>
+        <div id="compare-row">
+          <label>compare
+            <select id="compare"></select>
+          </label>
+          <span id="compare-legend" class="muted"></span>
+        </div>
+      </figure>
+
+      <div id="ph-notes">
+        <h3>How</h3>
+        <ol id="ph-how"></ol>
+        <h3>English speakers tend to</h3>
+        <ul id="ph-mistakes"></ul>
+        <div id="ph-compare-quick"></div>
+
+        <h3>Hear it</h3>
+        <div class="ex-head">example words <span class="muted" id="tts-voice"></span></div>
+        <div id="ex-tts" class="chips"></div>
+        <div class="ex-head">contrast</div>
+        <div id="ex-contrast" class="chips"></div>
+        <div class="ex-head">新闻联播 anchors</div>
+        <div id="ex-corpus" class="chips"></div>
+      </div>
+    </div>
+    <audio id="ref-audio" preload="auto"></audio>
+
+    <div id="practice">
+      <div class="practice-bar" id="practice-handle" title="drag to move">
+        <span class="grip" aria-hidden="true">⠿</span>
+        <button id="btn-record">● record</button>
+        <button id="btn-play-ref" disabled>▶ reference</button>
+        <button id="btn-play-mine" disabled>▶ mine</button>
+        <button id="btn-play-both" disabled title="reference and your take together, voice onsets aligned">▶ both</button>
+        <button id="btn-stop-all" title="stop all audio (esc)">■ stop</button>
+        <label class="along" title="play the reference slower"><input type="checkbox" id="slow"> slow</label>
+        <span class="spacer"></span>
+        <button id="btn-collapse" class="icon" title="collapse to buttons only">▾</button>
+      </div>
+      <div id="practice-status" class="muted">pick an example word, then record yourself saying it</div>
+    </div>
+  </section>
+</main>
+<script src="phonemes.js" type="module"></script>
+</body>
+</html>

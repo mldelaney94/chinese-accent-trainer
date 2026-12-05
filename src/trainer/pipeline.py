@@ -47,6 +47,38 @@ def load_segment_json(guid: str) -> Optional[dict[str, Any]]:
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
+# --- pinyin hand edits ---------------------------------------------------------------------
+# Written straight into the segment JSON. `ingest --force` regenerates that file and so
+# discards edits.
+
+PINYIN_RE = re.compile(r"^[a-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]{1,7}$")
+
+
+def set_pinyin(guid: str, i: int, py: Optional[str]) -> dict[str, Any]:
+    """Set the pinyin of character i; empty reverts to pypinyin's reading. Returns the char."""
+    doc = load_segment_json(guid)
+    if doc is None:
+        raise FileNotFoundError(guid)
+    if not 0 <= i < len(doc["chars"]):
+        raise IndexError(i)
+    c = doc["chars"][i]
+    if not align._is_cjk(c["ch"]):
+        raise ValueError(f"character {i} ({c['ch']!r}) is not a Han character")
+    auto = c.get("py_auto", c.get("py"))
+    py = (py or "").strip().lower() or auto
+    if not PINYIN_RE.match(py):
+        raise ValueError(f"{py!r} is not one pinyin syllable with tone marks")
+    c["py"] = py
+    if py == auto:
+        c.pop("py_auto", None)
+    else:
+        c["py_auto"] = auto
+    tmp = segment_json_path(guid).with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(segment_json_path(guid))
+    return c
+
+
 def process_url(url: str, translate: bool = True, force: bool = False) -> str:
     """Run every stage for one segment page. Returns the GUID."""
     config.ensure_dirs()

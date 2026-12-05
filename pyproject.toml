@@ -1,7 +1,7 @@
 [project]
 name = "trainer"
 version = "0.1.0"
-description = "Mandarin accent trainer: CCTV 新闻联播 segments, forced-aligned, with pitch-contour comparison"
+description = "Mandarin accent trainer: CCTV 新闻联播 segments, forced-aligned, for shadowing practice"
 readme = "README.md"
 authors = [
     { name = "Matthew Delaney", email = "mldelaney94@gmail.com" }
@@ -17,15 +17,13 @@ dependencies = [
     "pypinyin>=0.53",
     # translate (local LLM)
     "mlx-lm>=0.20",
-    # pitch
-    "praat-parselmouth>=0.4",
+    "rjieba>=0.2.2",
+    # audio i/o for the aligner
     "numpy>=1.26",
     "soundfile>=0.12",
     # app
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
-    "python-multipart>=0.0.9",
-    "rjieba>=0.2.2",
 ]
 
 [project.scripts]

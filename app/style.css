@@ -7,9 +7,6 @@
   --accent: #e8b84a;
   --accent-2: #ff6b57;
   --word: rgba(232, 184, 74, 0.18);
-  --ref: #6fb6ff;
-  --live: #9aa0a6;
-  --usr: #ff6b57;
   --border: #2d323b;
   font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", "Hiragino Sans GB", system-ui, sans-serif;
 }
@@ -25,6 +22,10 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 3px; }
 #sidebar header { padding: 18px 16px 10px; border-bottom: 1px solid var(--border); }
 #sidebar h1 { margin: 0; font-size: 22px; letter-spacing: 2px; }
 #sidebar .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+nav.pages { display: flex; gap: 6px; margin-top: 10px; }
+nav.pages a { color: var(--muted); text-decoration: none; font-size: 12px; padding: 3px 10px; border-radius: 10px; background: var(--panel-2); }
+nav.pages a:hover { color: var(--fg); }
+nav.pages a.current { background: var(--accent); color: #111; }
 #segment-list { list-style: none; margin: 0; padding: 0; }
 #segment-list li { padding: 10px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
 #segment-list li:hover { background: var(--panel-2); }
@@ -72,16 +73,105 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 3px; }
 .ch.word, .ps.word { background: var(--word); }
 .ch.active, .ps.active { background: var(--accent); color: #111; }
 .ch.played { color: #a7adb6; }
+.ps.edited { text-decoration: underline dotted var(--accent); text-underline-offset: 4px; }
+.ps.rejected { outline: 1px solid var(--accent-2); }
+.py-edit { font: inherit; font-size: 15px; color: var(--fg); background: var(--panel-2); border: 1px solid var(--accent);
+  border-radius: 3px; padding: 0 3px; margin-right: 3px; width: auto; }
 
-#practice { margin-top: 22px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-.practice-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+/* hide-pinyin: blur the column and suppress its moving highlight; 汉字 column untouched */
+.col-head .switch { float: right; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.col-head .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.col-head .switch .track { width: 28px; height: 16px; border-radius: 8px; background: var(--border); position: relative; transition: background 120ms; }
+.col-head .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform 120ms, background 120ms; }
+.col-head .switch input:checked + .track { background: var(--accent); }
+.col-head .switch input:checked + .track::after { transform: translateX(12px); background: #111; }
+.col-head .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+#triptych.hide-py .row .py { filter: blur(6px); user-select: none; transition: filter 150ms; }
+#triptych.hide-py .ps.active, #triptych.hide-py .ps.word { background: transparent; color: inherit; }
+
+/* floating, draggable: the triptych auto-scrolls to the spoken character, so the panel must
+   not live in document flow or it is pushed off-screen during every recording */
+#practice { position: fixed; right: 20px; bottom: 20px; width: auto; max-width: calc(100vw - 360px); z-index: 20;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.45); }
+#practice.dragging { opacity: 0.92; user-select: none; }
+.practice-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; cursor: grab; }
+#practice.dragging .practice-bar { cursor: grabbing; }
+.practice-bar .grip { color: var(--muted); font-size: 16px; line-height: 1; margin-right: -4px; }
+.practice-bar button.icon { width: 28px; padding: 4px 0; color: var(--muted); }
+.practice-bar label.along { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 5px; cursor: pointer; }
+#practice-status { font-size: 13px; }
+/* collapsed: just the grip and the transport buttons */
+#practice.collapsed { padding: 8px 10px; }
+#practice.collapsed .practice-bar { margin-bottom: 0; }
+#practice.collapsed #practice-status, #practice.collapsed .spacer { display: none; }
+.pane { padding-bottom: 140px; } /* so the last rows can scroll clear of the panel */
 .practice-bar button { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
 .practice-bar button:disabled { opacity: 0.4; cursor: default; }
 #btn-record.recording { background: var(--accent-2); color: #fff; border-color: var(--accent-2); }
-#practice-score { font-variant-numeric: tabular-nums; font-size: 14px; }
-#contour { width: 100%; height: 180px; background: #111317; border-radius: 6px; display: block; }
-.legend { display: flex; gap: 22px; margin-top: 8px; color: var(--muted); font-size: 12px; }
-.sw { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
-.sw.ref { background: var(--ref); }
-.sw.live { background: var(--live); }
-.sw.usr { background: var(--usr); }
+
+/* ---------- phoneme page ---------- */
+#phoneme-list { list-style: none; margin: 0; padding: 0; }
+#phoneme-list li[data-id] { padding: 8px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
+#phoneme-list li[data-id]:hover { background: var(--panel-2); }
+#phoneme-list li.active { background: var(--panel-2); border-left: 3px solid var(--accent); }
+#phoneme-list .date-group { padding: 6px 16px; font-size: 11px; color: var(--muted); background: var(--bg); letter-spacing: 1px; }
+.ph-row { display: flex; align-items: baseline; gap: 10px; }
+.ph-py { font-size: 18px; font-weight: 600; min-width: 34px; }
+.ph-ipa { color: var(--muted); font-size: 13px; }
+.ph-gloss { color: var(--muted); font-size: 11px; margin-top: 1px; }
+
+#ph-header h2 { margin: 2px 0 4px; font-size: 34px; font-weight: 600; }
+#ph-ipa { color: var(--muted); font-weight: 400; font-size: 24px; }
+#ph-group, #ph-desc { font-size: 13px; }
+#ph-body { display: grid; grid-template-columns: minmax(340px, 520px) minmax(300px, 1fr); gap: 32px; margin-top: 16px; align-items: start; }
+#tract-fig { margin: 0; }
+#tract { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+#tract-controls, #compare-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+#tract-controls button { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; width: 36px; height: 30px; cursor: pointer; }
+#tract-controls label, #compare-row label { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+#tract-fig select { background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; }
+#compare-legend { font-size: 12px; }
+#frames { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 12px 0 6px; counter-reset: fr; }
+#frames li { counter-increment: fr; font-size: 12px; padding: 3px 10px; border-radius: 10px; background: var(--panel-2); color: var(--muted); cursor: pointer; }
+#frames li::before { content: counter(fr) " · "; opacity: 0.6; }
+#frames li.active { background: var(--accent); color: #111; }
+#frame-note { min-height: 3.2em; font-size: 14px; line-height: 1.5; }
+
+#ph-notes h3 { font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin: 18px 0 6px; font-weight: 500; }
+#ph-notes h3:first-child { margin-top: 0; }
+#ph-notes ol, #ph-notes ul { margin: 0; padding-left: 20px; line-height: 1.55; font-size: 14px; }
+#ph-notes li { margin-bottom: 4px; }
+#ph-compare-quick { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.ex-head { font-size: 12px; color: var(--muted); margin: 10px 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.chip { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; background: var(--panel); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+.chip:hover { border-color: var(--muted); }
+.chip.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.chip .c-zh { font-size: 19px; }
+.chip .c-py { font-size: 12px; color: #cfd3d9; }
+.chip b { color: var(--accent); font-weight: 600; }
+
+/* vocal tract drawing */
+.vt-line { fill: none; stroke: #5d6470; stroke-width: 1.5; stroke-linecap: round; }
+.vt-face { fill: none; stroke: #8a7a80; stroke-width: 2; stroke-linecap: round; }
+.vt-bone { fill: #3a3740; stroke: none; }
+.vt-palate { fill: none; stroke: #c9c3b8; stroke-width: 2.5; stroke-linecap: round; }
+.vt-tooth { fill: #e6e2d8; stroke: #a9a49a; stroke-width: 1; }
+.vt-lip { fill: #4a3a40; stroke: #8a7a80; stroke-width: 2; }
+.vt-tongue { fill: url(#vt-tongue-fill); stroke: none; }
+.vt-tongue-edge { fill: none; stroke: #f08a92; stroke-width: 1.8; stroke-linecap: round; }
+.vt-velum { fill: none; stroke: #b8656d; stroke-width: 9; stroke-linecap: round; }
+.vt-ghost { fill: none; stroke: #e6e6e6; stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0.75; }
+.vt-air circle { fill: #8fd3ff; opacity: 0.85; }
+.vt-ring { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.vt-hiss { fill: none; stroke: var(--accent); stroke-width: 1.2; stroke-linejoin: round; }
+.vt-puff { fill: rgba(143, 211, 255, 0.25); stroke: #8fd3ff; stroke-width: 1; }
+.vt-folds { fill: none; stroke: #8a919e; stroke-width: 2; stroke-linecap: round; }
+.vt-folds.on { stroke: var(--accent-2); }
+.vt-voice { font-size: 10px; fill: var(--muted); }
+.vt-voice.on { fill: var(--accent-2); }
+.vt-labels text { font-size: 9px; fill: var(--muted); }
+.vt-labels path { stroke: var(--muted); stroke-width: 0.6; opacity: 0.6; }

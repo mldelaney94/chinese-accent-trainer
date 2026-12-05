@@ -8,12 +8,12 @@ from pathlib import Path
 DATA_DIR = Path(os.environ.get("TRAINER_DATA", "data")).resolve()
 AUDIO_DIR = DATA_DIR / "audio"          # {guid}.wav   16 kHz mono PCM
 SEGMENT_DIR = DATA_DIR / "segments"     # {guid}.json  transcript + alignment + pinyin + translation
-PITCH_DIR = DATA_DIR / "pitch"          # {guid}.json  cached reference F0 contour
-RECORDING_DIR = DATA_DIR / "recordings" # {id}.wav     learner recordings
+TTS_DIR = DATA_DIR / "tts"              # {sha1}.wav   macOS `say` renderings for the phoneme page
 DB_PATH = DATA_DIR / "trainer.sqlite"
 
 ALIGNER_MODEL = os.environ.get("TRAINER_ALIGNER", "mlx-community/Qwen3-ForcedAligner-0.6B-8bit")
 TRANSLATOR_MODEL = os.environ.get("TRAINER_TRANSLATOR", "mlx-community/Qwen3-8B-4bit")
+TTS_VOICE = os.environ.get("TRAINER_TTS_VOICE", "Tingting")
 
 SAMPLE_RATE = 16_000
 
@@ -33,12 +33,7 @@ SYLLABLE_MAX_S = 1.0
 EXPECTED_CHARS_PER_S = 4.2
 MIN_TRANSCRIPT_COVERAGE = 0.5
 
-# Pitch tracking
-PITCH_TIME_STEP = 0.01
-PITCH_FLOOR_HZ = 60.0
-PITCH_CEILING_HZ = 500.0
-
 
 def ensure_dirs() -> None:
-    for d in (AUDIO_DIR, SEGMENT_DIR, PITCH_DIR, RECORDING_DIR):
+    for d in (AUDIO_DIR, SEGMENT_DIR, TTS_DIR):
         d.mkdir(parents=True, exist_ok=True)
