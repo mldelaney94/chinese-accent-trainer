@@ -117,6 +117,24 @@ h [x], and -n / -ng.
 - **Practice**: same record / ▶ reference / ▶ mine / ▶ both (onset-aligned) as the broadcast
   page; the reference is whichever example chip is selected. `slow` slows the reference.
 
+## 5. Drills — `app/drill.html`
+
+`/drill.html` (操练 tab), items in `drill-data.js`, 20 per session.
+
+- **听辨 (listen)**: one word of a minimal pair/triad plays (商业/桑叶, 主力/阻力, 知/鸡/资, 日/力 …);
+  pick which. Tones are identical within a set so only the initial differs. After answering,
+  each option replays on click. Keys `1`–`3`, `space` replay, `enter` next.
+- **跟读 (say)**: a retroflex run (重伤, 长城, 主持人), a flat↔retroflex trap (组织, 随时), r↔l
+  (热烈) or retroflex↔palatal (知己, 实习). Record (`r`); on stop it plays ▶ both, with the delay
+  set by the difference between your leading silence and the reference's. Grade yourself
+  `1` clean / `2` slipped — no automatic scoring, same as the broadcast page. `p` blurs pinyin.
+- Initials are coloured by series (retroflex / dental / palatal / l). Per-item history is in
+  `localStorage` (`drillStats`); selection weights unseen items 1.5 and seen ones
+  (misses+1)/(attempts+1), never repeating the last five. The sidebar shows all-time accuracy
+  per contrast; contrasts can be switched off.
+- Audio is `/api/tts` fetched once per word as a blob (so its onset can be measured). Single
+  characters with more than one reading (多音字) are kept out of the sets because `say` reads them in isolation.
+
 ## Things that will bite
 
 - A segment's 文稿 can be a summary (interview pieces) — check `qc_flags` and `status` before

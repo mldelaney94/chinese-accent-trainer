@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>操练 · accent trainer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside id="sidebar">
+  <header>
+    <h1>操练</h1>
+    <div class="sub">accent trainer</div>
+    <nav class="pages"><a href="/">新闻联播</a><a href="phonemes.html">发音</a><a href="drill.html" class="current">操练</a></nav>
+  </header>
+  <div class="dr-side">
+    <h3>mode</h3>
+    <label class="dr-radio"><input type="radio" name="dr-mode" value="listen"> <b>听辨</b> which did you hear?</label>
+    <label class="dr-radio"><input type="radio" name="dr-mode" value="say"> <b>跟读</b> say it, then compare</label>
+    <h3>contrasts <span class="muted">· all-time accuracy</span></h3>
+    <div id="dr-focus"></div>
+    <label class="dr-check"><input type="checkbox" id="dr-hide-py"> hide pinyin in 跟读 <kbd>p</kbd></label>
+    <div class="dr-legend">
+      <span class="ini-retro">zh ch sh r</span> <span class="ini-flat">z c s</span> <span class="ini-pal">j q x</span> <span class="ini-l">l</span>
+    </div>
+    <button id="dr-reset" class="link">reset history</button>
+  </div>
+</aside>
+
+<main id="main">
+  <section class="pane" id="dr-pane">
+    <header id="dr-header">
+      <h2>操练 <span class="muted">· retroflex drills</span></h2>
+      <div id="dr-progress" class="muted"></div>
+    </header>
+    <div id="dr-card"></div>
+  </section>
+</main>
+<script src="drill.js" type="module"></script>
+</body>
+</html>
