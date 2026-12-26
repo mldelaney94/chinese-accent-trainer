@@ -17,8 +17,8 @@
     <h3>mode</h3>
     <label class="dr-radio"><input type="radio" name="dr-mode" value="listen"> <b>听辨</b> which did you hear?</label>
     <label class="dr-radio"><input type="radio" name="dr-mode" value="say"> <b>跟读</b> say it, then compare</label>
-    <h3>contrasts <span class="muted">· all-time accuracy</span></h3>
-    <div id="dr-focus"></div>
+    <h3>packs <span class="muted">· right of the last 20</span></h3>
+    <ul id="dr-packs"></ul>
     <label class="dr-check"><input type="checkbox" id="dr-hide-py"> hide pinyin in 跟读 <kbd>p</kbd></label>
     <div class="dr-legend">
       <span class="ini-retro">zh ch sh r</span> <span class="ini-flat">z c s</span> <span class="ini-pal">j q x</span> <span class="ini-l">l</span>
@@ -30,7 +30,7 @@
 <main id="main">
   <section class="pane" id="dr-pane">
     <header id="dr-header">
-      <h2>操练 <span class="muted">· retroflex drills</span></h2>
+      <h2>操练 <span class="muted" id="dr-pack-title"></span></h2>
       <div id="dr-progress" class="muted"></div>
     </header>
     <div id="dr-card"></div>

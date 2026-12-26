@@ -162,6 +162,18 @@ kbd { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--mu
 .dr-radio b { font-weight: 600; }
 .dr-acc { margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .dr-legend { display: flex; gap: 10px; font-size: 12px; margin: 14px 0 10px; }
+#dr-packs { list-style: none; margin: 0 -16px; padding: 0; }
+.dr-pack { padding: 7px 16px; border-left: 3px solid transparent; cursor: pointer; }
+.dr-pack:hover { background: var(--panel-2); }
+.dr-pack.active { background: var(--panel-2); border-left-color: var(--accent); }
+.dr-pack-row { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
+.dr-pack-sub { font-size: 11px; color: var(--muted); }
+.dr-pack-sub:empty { display: none; }
+.dr-pack.passed .dr-acc { color: #6fcf8a; }
+.dr-pack.next .dr-pack-sub { color: var(--accent); }
+.dr-pack.locked { opacity: 0.5; }
+.dr-intro .ok { color: #6fcf8a; }
+.dr-warn { color: var(--accent-2); font-size: 14px; }
 .ini-retro { color: var(--accent); font-weight: 600; }
 .ini-flat { color: #8fd3ff; font-weight: 600; }
 .ini-pal { color: #8fe3a0; font-weight: 600; }

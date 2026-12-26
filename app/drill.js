@@ -1,27 +1,68 @@
 // Drill page. 听辨: hear one word of a minimal pair/triad, pick which. 跟读: say a word, compare
-// with the reference, grade yourself. Items you miss come back more often; per-item history
-// lives in localStorage. Audio is /api/tts, fetched once per word as a blob so its own
+// with the reference, grade yourself. Items are grouped into packs; a session draws from one
+// pack. Items you miss come back more often; per-item history and each pack's last results
+// live in localStorage. Audio is /api/tts, fetched once per word as a blob so its own
 // leading silence can be measured for onset-aligned ▶ both.
 
-import { LISTEN, SAY, TAGS } from './drill-data.js';
+import { LISTEN, SAY, TAGS, PACKS } from './drill-data.js';
 import { ensureMic, startTake, leadingSilence, playUrl, later, stopTakes } from './practice.js';
 
 const $ = (s) => document.querySelector(s);
 const card = $('#dr-card');
 const SESSION = 20;
+const PASS_OF = 20, PASS = 18;  // a pack is passed at PASS right out of its last PASS_OF
 
 const st = {
   mode: localStorage.getItem('drillMode') === 'say' ? 'say' : 'listen',
-  off: new Set(JSON.parse(localStorage.getItem('drillOff') || '[]')),  // contrast tags switched off
+  pack: localStorage.getItem('drillPack'),
   stats: JSON.parse(localStorage.getItem('drillStats') || '{}'),       // item key -> {n, miss}
+  log: JSON.parse(localStorage.getItem('drillLog') || '{}'),           // pack id -> {listen: [1|0], say: [1|0]}, newest last
   item: null, target: 0, answered: false, order: [],
   done: 0, right: 0, byTag: {}, recent: [], running: false,
   recorder: null, myUrl: null, myOnset: 0,
 };
 
 const keyOf = (it) => (it.w ? it.w : it.opts.map((o) => o[0]).join('/'));
-const tagsFor = (mode) => Object.keys(TAGS).filter((t) => TAGS[t].mode === mode);
-const pool = () => (st.mode === 'listen' ? LISTEN : SAY).filter((it) => !st.off.has(it.tag));
+const packById = Object.fromEntries(PACKS.map((p) => [p.id, p]));
+const packOfTag = Object.fromEntries(PACKS.flatMap((p) => p.tags.map((t) => [t, p])));
+const itemsOf = (p, mode) => (mode === 'listen' ? LISTEN : SAY).filter((it) => p.tags.includes(it.tag));
+const pool = () => itemsOf(currentPack(), st.mode);
+
+// ---------- packs: pass state and order ----------
+// Self-grades can't be trusted while the ear is still learning, so only 听辨 counts toward a
+// pass; packs with no 听辨 items (sandhi, neutral tone, 儿化) fall back to 跟读 grades.
+const passMode = (p) => (itemsOf(p, 'listen').length ? 'listen' : 'say');
+function passProgress(p) {
+  const r = st.log[p.id]?.[passMode(p)] || [];
+  return { n: r.length, ok: r.reduce((a, b) => a + b, 0) };
+}
+const isPassed = (p) => { const { n, ok } = passProgress(p); return n >= PASS_OF && ok >= PASS; };
+const blockers = (p) => p.needs.map((id) => packById[id]).filter((q) => !isPassed(q));
+
+function missRate(p) {
+  let n = 0, miss = 0;
+  for (const it of [...itemsOf(p, 'listen'), ...itemsOf(p, 'say')]) {
+    const s = st.stats[keyOf(it)];
+    if (s) { n += s.n; miss += s.miss; }
+  }
+  return (miss + 1) / (n + 2);
+}
+
+// Topological order; among packs whose prerequisites are already placed, passed packs first,
+// then the highest freq × miss rate.
+function plan() {
+  const prio = (p) => (isPassed(p) ? Infinity : p.freq * missRate(p));
+  const out = [], placed = new Set();
+  while (out.length < PACKS.length) {
+    const ready = PACKS.filter((p) => !placed.has(p.id) && p.needs.every((id) => placed.has(id)));
+    const p = ready.reduce((a, b) => (prio(b) > prio(a) ? b : a));
+    placed.add(p.id);
+    out.push(p);
+  }
+  return out;
+}
+const nextPack = () => plan().find((p) => !isPassed(p) && !blockers(p).length);
+const currentPack = () => packById[st.pack] || nextPack() || PACKS[0];
 
 // ---------- audio ----------
 const audioCache = new Map();  // text -> Promise<{url, onset}>
@@ -69,7 +110,11 @@ function score(it, ok) {
   const t = (st.byTag[it.tag] ||= { n: 0, ok: 0 });
   t.n++;
   if (ok) t.ok++;
-  renderFocus();
+  const log = ((st.log[packOfTag[it.tag].id] ||= {})[TAGS[it.tag].mode] ||= []);
+  log.push(ok ? 1 : 0);
+  if (log.length > PASS_OF) log.shift();
+  localStorage.setItem('drillLog', JSON.stringify(st.log));
+  renderPacks();
   progress();
 }
 
@@ -84,47 +129,71 @@ function pyHtml(py) {
     return cls ? `<span class="${cls}">${i}</span>${esc(syl.slice(i.length))}` : esc(syl);
   }).join('');
 }
-const seeLinks = (tag) => TAGS[tag].see.map((id) => `<a href="phonemes.html#${encodeURIComponent(id)}">${esc(id)}</a>`).join(' · ');
+function seeLinks(tag) {
+  const links = TAGS[tag].see.map((id) => `<a href="phonemes.html#${encodeURIComponent(id)}">${esc(id)}</a>`).join(' · ');
+  return links ? `<span class="dr-see">see ${links}</span>` : '';
+}
 function feedback(html) { const f = $('#dr-feedback'); if (f) f.innerHTML = html; }
+const modeName = (m) => (m === 'listen' ? '听辨' : '跟读');
 
 function progress() {
   $('#dr-progress').textContent = st.running ? `${st.done} / ${SESSION} done · ${st.right} right` : '';
 }
 
-function renderFocus() {
-  const box = $('#dr-focus');
+function renderPacks() {
+  const box = $('#dr-packs');
   box.innerHTML = '';
-  const items = [...LISTEN, ...SAY];
-  for (const tag of tagsFor(st.mode)) {
-    let n = 0, miss = 0;
-    for (const it of items) if (it.tag === tag && st.stats[keyOf(it)]) { n += st.stats[keyOf(it)].n; miss += st.stats[keyOf(it)].miss; }
-    const label = document.createElement('label');
-    label.className = 'dr-check';
-    label.innerHTML = `<input type="checkbox" ${st.off.has(tag) ? '' : 'checked'}> ${esc(TAGS[tag].label)}
-      <span class="dr-acc">${n ? `${Math.round(100 * (n - miss) / n)}% of ${n}` : '—'}</span>`;
-    label.querySelector('input').onchange = (e) => {
-      if (e.target.checked) st.off.delete(tag); else st.off.add(tag);
-      localStorage.setItem('drillOff', JSON.stringify([...st.off]));
-    };
-    box.appendChild(label);
+  const cur = currentPack(), next = nextPack();
+  for (const p of plan()) {
+    const { n, ok } = passProgress(p);
+    const passed = isPassed(p), blocked = blockers(p);
+    const li = document.createElement('li');
+    li.className = ['dr-pack', passed && 'passed', blocked.length && 'locked', p === next && 'next', p === cur && 'active'].filter(Boolean).join(' ');
+    li.innerHTML = `<div class="dr-pack-row"><span>${esc(p.title)}</span>
+        <span class="dr-acc">${passed ? '✓' : n ? `${ok} / ${n}` : '—'}</span></div>
+      <div class="dr-pack-sub">${blocked.length ? `after ${blocked.map((q) => esc(q.title)).join(', ')}`
+        : p === next ? 'next up' : passMode(p) === 'say' ? 'passed by 跟读' : ''}</div>`;
+    li.onclick = () => selectPack(p);
+    box.appendChild(li);
   }
+}
+
+function selectPack(p) {
+  stopTakes();
+  st.pack = p.id;
+  localStorage.setItem('drillPack', p.id);
+  if (!itemsOf(p, st.mode).length) setMode(st.mode === 'listen' ? 'say' : 'listen');
+  renderPacks();
+  startScreen();
+}
+
+function setMode(mode) {
+  st.mode = mode;
+  localStorage.setItem('drillMode', mode);
+  document.querySelectorAll('input[name="dr-mode"]').forEach((r) => { r.checked = r.value === mode; });
 }
 
 function startScreen() {
   st.running = false;
   progress();
-  const listen = st.mode === 'listen';
+  const p = currentPack(), listen = st.mode === 'listen';
+  const { n, ok } = passProgress(p), blocked = blockers(p);
+  $('#dr-pack-title').textContent = `· ${p.title}`;
+  const tags = [...new Set(pool().map((it) => it.tag))];
   card.innerHTML = `<div class="dr-intro">
-    <p>${listen
-      ? 'You hear one word; pick which of the pair (or triad) it was. Only the initial differs: tones are identical.'
+    <p><b>${esc(p.title)}</b> · ${esc(p.blurb)}</p>
+    ${blocked.length ? `<p class="dr-warn">Comes after ${blocked.map((q) => esc(q.title)).join(', ')}. You can drill it now, but the order is there for a reason.</p>` : ''}
+    <p>${!tags.length ? `This pack has no ${modeName(st.mode)} items; switch to ${modeName(listen ? 'say' : 'listen')}.`
+      : listen ? 'You hear one word; pick which it was. The options differ in one feature only.'
       : 'Read the word aloud and record it, then compare with ▶ reference or ▶ both, and grade yourself honestly.'}</p>
-    <p class="muted">${SESSION} items. Items you miss come back more often.</p>
-    <button id="dr-start" class="dr-primary">start ${listen ? '听辨' : '跟读'} <kbd>enter</kbd></button></div>`;
-  $('#dr-start').onclick = start;
+    <p class="muted">${SESSION} items. Items you miss come back more often.
+      Passed at ${PASS} right of the last ${PASS_OF} ${modeName(passMode(p))}${isPassed(p) ? ' — passed' : n ? ` (now ${ok} / ${n})` : ''}.</p>
+    ${tags.length ? `<button id="dr-start" class="dr-primary">start ${modeName(st.mode)} <kbd>enter</kbd></button>` : ''}</div>`;
+  $('#dr-start')?.addEventListener('click', start);
 }
 
 function start() {
-  if (!pool().length) { feedback(''); card.querySelector('.dr-intro p').textContent = 'Switch on at least one contrast.'; return; }
+  if (!pool().length) return;
   Object.assign(st, { done: 0, right: 0, byTag: {}, running: true });
   next();
 }
@@ -173,7 +242,7 @@ function answer(i) {
   });
   const heard = it.opts[st.target];
   feedback(`${ok ? '<b class="ok">right</b>' : `<b class="bad">no</b> — it was ${esc(heard[0])} ${pyHtml(heard[1])}`}
-    · click any option to hear it<br>${esc(TAGS[it.tag].tip)} <span class="dr-see">see ${seeLinks(it.tag)}</span>`);
+    · click any option to hear it<br>${esc(TAGS[it.tag].tip)} ${seeLinks(it.tag)}`);
   $('#dr-next').classList.remove('hidden');
 }
 
@@ -192,7 +261,7 @@ function renderSay(it) {
       <button id="dr-ok">✓ clean <kbd>1</kbd></button>
       <button id="dr-miss">✗ slipped <kbd>2</kbd></button>
     </div>
-    <div id="dr-feedback" class="muted">Say it first, then compare. ${esc(TAGS[it.tag].tip)} <span class="dr-see">see ${seeLinks(it.tag)}</span></div>`;
+    <div id="dr-feedback" class="muted">Say it first, then compare. ${esc(TAGS[it.tag].tip)} ${seeLinks(it.tag)}</div>`;
   $('#dr-rec').onclick = toggleRecord;
   $('#dr-ref').onclick = () => playText(it.w);
   $('#dr-mine').onclick = () => { if (st.myUrl) { stopTakes(); playUrl(st.myUrl); } };
@@ -250,9 +319,14 @@ function summary() {
   progress();
   const rows = Object.entries(st.byTag).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n)
     .map(([tag, t]) => `<tr><td>${esc(TAGS[tag].label)}</td><td>${t.ok} / ${t.n}</td>
-      <td class="dr-see">${t.ok < t.n ? `see ${seeLinks(tag)}` : ''}</td></tr>`).join('');
+      <td>${t.ok < t.n ? seeLinks(tag) : ''}</td></tr>`).join('');
+  const p = currentPack(), { n, ok } = passProgress(p);
+  const pass = passMode(p) !== st.mode ? `${modeName(passMode(p))} decides whether ${esc(p.title)} is passed.`
+    : isPassed(p) ? `<b class="ok">${esc(p.title)} passed.</b>` + (nextPack() ? ` Next up: ${esc(nextPack().title)}.` : ' Every pack is passed.')
+    : `${esc(p.title)}: ${ok} right of the last ${n}; passed at ${PASS} of ${PASS_OF}.`;
   card.innerHTML = `<div class="dr-intro">
     <p><b>${st.right} / ${SESSION}</b> ${st.mode === 'listen' ? 'heard correctly' : 'graded clean'}.</p>
+    <p>${pass}</p>
     <table class="dr-summary">${rows}</table>
     <button id="dr-start" class="dr-primary">again <kbd>enter</kbd></button></div>`;
   $('#dr-start').onclick = start;
@@ -263,9 +337,7 @@ document.querySelectorAll('input[name="dr-mode"]').forEach((r) => {
   r.checked = r.value === st.mode;
   r.onchange = () => {
     stopTakes();
-    st.mode = r.value;
-    localStorage.setItem('drillMode', st.mode);
-    renderFocus();
+    setMode(r.value);
     startScreen();
   };
 });
@@ -276,10 +348,13 @@ hidePy.onchange = () => {
   $('.dr-py')?.classList.toggle('blur', hidePy.checked);
 };
 $('#dr-reset').onclick = () => {
-  if (!confirm('Forget all drill history?')) return;
+  if (!confirm('Forget all drill history, including which packs are passed?')) return;
   st.stats = {};
+  st.log = {};
   localStorage.removeItem('drillStats');
-  renderFocus();
+  localStorage.removeItem('drillLog');
+  renderPacks();
+  if (!st.running) startScreen();
 };
 
 document.addEventListener('keydown', (e) => {
@@ -292,7 +367,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (k === 'KeyP') { handled(); hidePy.click(); }
   if (st.mode === 'listen') {
-    const n = { Digit1: 0, Digit2: 1, Digit3: 2 }[k];
+    const n = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[k];
     if (n != null && n < st.order.length) { handled(); answer(st.order[n]); }
     if (k === 'Space') { handled(); $('#dr-replay').click(); }
     if (k === 'Enter' && st.answered) { handled(); next(); }
@@ -313,5 +388,7 @@ function shuffle(a) {
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-renderFocus();
+if (!packById[st.pack]) st.pack = currentPack().id;
+if (!itemsOf(currentPack(), st.mode).length) setMode(st.mode === 'listen' ? 'say' : 'listen');
+renderPacks();
 startScreen();

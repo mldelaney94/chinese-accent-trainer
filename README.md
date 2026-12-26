@@ -119,19 +119,32 @@ h [x], and -n / -ng.
 
 ## 5. Drills — `app/drill.html`
 
-`/drill.html` (操练 tab), items in `drill-data.js`, 20 per session.
+`/drill.html` (操练 tab), items in `drill-data.js`, 20 per session, drawn from one pack.
 
-- **听辨 (listen)**: one word of a minimal pair/triad plays (商业/桑叶, 主力/阻力, 知/鸡/资, 日/力 …);
-  pick which. Tones are identical within a set so only the initial differs. After answering,
-  each option replays on click. Keys `1`–`3`, `space` replay, `enter` next.
-- **跟读 (say)**: a retroflex run (重伤, 长城, 主持人), a flat↔retroflex trap (组织, 随时), r↔l
-  (热烈) or retroflex↔palatal (知己, 实习). Record (`r`); on stop it plays ▶ both, with the delay
+- **Packs** (`PACKS`) cover the inventory rather than only the initials: tones, tone pairs,
+  -n/-ng, flat↔retroflex, aspiration, palatals, neutral tone, e/uo/ou, sandhi (3+3, 一, 不),
+  ü, r/l, 儿化. A pack groups *confusable* sounds — same manner, different place, or one tone
+  against another — since a category boundary is only learned from both sides of it.
+- **Order**: dependency first (`needs`: no tone pairs before tones, no ü before j q x), then
+  among ready packs the highest `freq` × miss rate, where `freq` is a hand estimate of how much
+  speech the pack touches and miss rate is `(miss+1)/(n+2)` over the pack's items. Passed packs
+  float to the top; the first ready, unpassed one is "next up". Packs whose prerequisites aren't
+  passed can still be drilled, with a warning.
+- **Passing**: 18 right of the pack's last 20 听辨 answers (`drillLog` in `localStorage`).
+  Self-graded 跟读 doesn't count while the ear is still being trained, except in packs with no
+  listening items (sandhi, neutral tone, 儿化). Pinyin shows written tones throughout, so those
+  packs test applying the rules.
+- **听辨 (listen)**: one word of a minimal set plays (商业/桑叶, 开饭/开放, 汤/糖/躺/烫 …); pick
+  which. Options differ in one feature: initial, final or tone. After answering, each option
+  replays on click. Keys `1`–`4`, `space` replay, `enter` next.
+- **跟读 (say)**: a word from the pack — a retroflex run (长城), a flat↔retroflex trap (组织), a
+  tone combination (苹果), a sandhi case (你好), an -n/-ng word (进行) … Record (`r`); on stop it plays ▶ both, with the delay
   set by the difference between your leading silence and the reference's. Grade yourself
   `1` clean / `2` slipped — no automatic scoring, same as the broadcast page. `p` blurs pinyin.
 - Initials are coloured by series (retroflex / dental / palatal / l). Per-item history is in
   `localStorage` (`drillStats`); selection weights unseen items 1.5 and seen ones
-  (misses+1)/(attempts+1), never repeating the last five. The sidebar shows all-time accuracy
-  per contrast; contrasts can be switched off.
+  (misses+1)/(attempts+1), never repeating the last five. The sidebar lists packs in order with
+  each one's score over its last 20.
 - Audio is `/api/tts` fetched once per word as a blob (so its onset can be measured). Single
   characters with more than one reading (多音字) are kept out of the sets because `say` reads them in isolation.
 
